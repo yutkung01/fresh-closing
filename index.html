@@ -153,6 +153,7 @@
   .pmod-r { display: grid; gap: 6px; }
   .chip.on { border-color: var(--green); background: var(--green-soft); font-weight: 600; }
   .chip.on.warn { border-color: var(--amber); background: var(--amber-soft); }
+  .lbl-sm { font-size: 14px; color: var(--muted); margin: 6px 0 6px; }
   .hint.bad { background: var(--red-soft); color: var(--red); }
   .chip { font: inherit; font-size: 14px; border: 1.5px solid var(--line); background: #fff; color: var(--ink);
     border-radius: 10px; padding: 7px 12px; }
@@ -193,13 +194,13 @@ const state = {
   detail: null,        // { date, department } เมื่อเปิดหน้ารายละเอียด
 };
 const MAX_PHOTOS = 3;
-const PHOTO_KEYS = ['expiry', 'cold', 'fifo', 'red', 'amber', 'price', 'stock'];
+const PHOTO_KEYS = ['cclb', 'expiry', 'cold', 'fifo', 'red', 'amber', 'price', 'stock'];
 function emptyForm() {
-  return { expiryStatus: '', note: '', coldStatus: '', coldNote: '', fifoDone: false, redCleared: false,
+  return { expiryStatus: '', note: '', cclbPrinted: false, cclbChecked: false, coldStatus: '', coldNote: '', fifoDone: false, redCleared: false,
     countSku: '', countSys: '', countAct: '',
     priceMods: Array.from({ length: PRICE_MODS }, () => ({ result: '', photo: '' })),
     stockAdjusted: null, stockPlus: '', stockMinus: '',
-    photos: { expiry: [], cold: [], fifo: [], red: [], amber: [], price: [], count: [], stock: [] } };
+    photos: { cclb: [], expiry: [], cold: [], fifo: [], red: [], amber: [], price: [], count: [], stock: [] } };
 }
 const ISSUE_LABEL = 'ตรวจแล้ว พบสินค้ามีปัญหา';
 const rules = () => (state.me && state.me.rules) || { zone: true, countItem: '' };
@@ -314,6 +315,13 @@ function renderForm() {
 
     <div class="card">
       <div class="q"><span>${no()}</span>ตรวจสอบวันหมดอายุ (หน้าร้าน)</div>
+      <div class="hint">1) ปริ้น <b>CCLB Report</b> (เทียบยอดขายกับการรับสินค้าแต่ละรอบ ดูว่าสินค้าไหนมีโอกาสใกล้หมดอายุ)<br>
+        2) <b>สุ่มตรวจ Section ละ 3 รายการ</b> แล้ว<b>ติ๊กบนกระดาษรีพอร์ต</b>ว่าตรวจรายการไหน<br>
+        3) ถ่ายรูปรีพอร์ตที่ติ๊กแล้วแนบด้านล่าง</div>
+      <button class="opt ${f.cclbPrinted ? 'sel' : ''}" id="cclbP">${f.cclbPrinted ? '☑️' : '⬜'} ปริ้น CCLB Report แล้ว</button>
+      <button class="opt ${f.cclbChecked ? 'sel' : ''}" id="cclbC">${f.cclbChecked ? '☑️' : '⬜'} สุ่มตรวจ Section ละ 3 รายการ และติ๊กบนรีพอร์ตแล้ว</button>
+      ${photoBlock('cclb', 'รูป CCLB Report ที่ติ๊กรายการที่ตรวจแล้ว')}
+      <div class="lbl-sm">ผลการตรวจ</div>
       ${opt('expiryStatus', 'ok', '✅ ตรวจแล้ว ไม่พบปัญหา')}
       ${opt('expiryStatus', 'issue', '⚠️ ตรวจแล้ว พบสินค้ามีปัญหา', 'warn')}
       ${opt('expiryStatus', 'notdone', '⏳ ยังตรวจไม่เสร็จ', 'bad')}
@@ -323,7 +331,7 @@ function renderForm() {
           <label>ระบุสั้นๆ (ไม่บังคับ)</label>
           <textarea id="note" rows="2" maxlength="300" placeholder="เช่น นมจืด 3 กล่อง เก็บออกแล้ว">${esc(f.note)}</textarea>
         </div>` : ''}
-      ${photoBlock('expiry', 'รูปการตรวจวันหมดอายุ')}
+      ${photoBlock('expiry', 'รูปสินค้าที่สุ่มตรวจ')}
     </div>
 
     <div class="card">
@@ -430,6 +438,8 @@ function renderForm() {
     if (g === 'stockAdjusted' && v === true) document.getElementById('minus')?.focus();
   });
   document.getElementById('fifo').onclick = () => { f.fifoDone = !f.fifoDone; renderForm(); };
+  document.getElementById('cclbP').onclick = () => { f.cclbPrinted = !f.cclbPrinted; renderForm(); };
+  document.getElementById('cclbC').onclick = () => { f.cclbChecked = !f.cclbChecked; renderForm(); };
   const redBtn = document.getElementById('red');
   if (redBtn) redBtn.onclick = () => { f.redCleared = !f.redCleared; renderForm(); };
   [['countSku', 'countSku'], ['countSys', 'countSys'], ['countAct', 'countAct']].forEach(([id, key]) => {
@@ -529,6 +539,9 @@ function refreshMissing() {
 function missingItems() {
   const f = state.form;
   const m = [];
+  if (!f.cclbPrinted) m.push('ติ๊กปริ้น CCLB');
+  if (!f.cclbChecked) m.push('ติ๊กสุ่มตรวจ CCLB');
+  if (!hasPhotos('cclb')) m.push('รูป CCLB Report');
   if (!['ok', 'issue'].includes(f.expiryStatus)) m.push('ผลตรวจวันหมดอายุ');
   if (!hasPhotos('expiry')) m.push('รูปตรวจวันหมดอายุ');
   if (!['ok', 'issue'].includes(f.coldStatus)) m.push('ผลตรวจห้องเย็น');
@@ -611,6 +624,7 @@ async function submit() {
   try {
     const data = await api('submit', {
       expiryStatus: f.expiryStatus,
+      cclbPrinted: f.cclbPrinted, cclbChecked: f.cclbChecked,
       coldStatus: f.coldStatus,
       coldNote: f.coldStatus === 'issue' ? f.coldNote : '',
       fifoDone: f.fifoDone,
@@ -624,6 +638,7 @@ async function submit() {
       note: f.expiryStatus === 'issue' ? f.note : '',
       // ส่งเฉพาะรูปใหม่ หัวข้อที่ไม่มีรูปใหม่ ระบบจะใช้รูปเดิม (ตอนแก้ไข)
       photoGroups: {
+        cclb: f.photos.cclb,
         expiry: f.photos.expiry, cold: f.photos.cold, fifo: f.photos.fifo,
         red: rules().zone ? f.photos.red : [], amber: rules().zone ? f.photos.amber : [],
         count: rules().countItem ? f.photos.count : [],
@@ -663,6 +678,7 @@ function groupMessage(data) {
   const expIssue = c.expiryStatus === ISSUE_LABEL;
   const coldIssue = c.coldStatus === ISSUE_LABEL;
   lines.push(`🗓 หมดอายุหน้าร้าน: ${expIssue ? '⚠️ พบปัญหา' + (c.note ? ' – ' + c.note : '') : 'ไม่พบปัญหา'}${cnt(c.expiryPhotoCount)}`);
+  lines.push(`🖨 CCLB Report: ${c.cclbPrinted && c.cclbChecked ? 'ปริ้น + สุ่มตรวจ Section ละ 3 รายการแล้ว' : '-'}${cnt(c.cclbPhotoCount)}`);
   lines.push(`❄️ ห้องเย็น: ${coldIssue ? '⚠️ พบปัญหา' + (c.coldNote ? ' – ' + c.coldNote : '') : 'ไม่พบปัญหา'}${cnt(c.coldPhotoCount)}`);
   lines.push(`🔄 FIFO: ${c.fifoDone ? 'ทำแล้ว' : '-'}${cnt(c.fifoPhotoCount)}`);
   if (c.redCleared || c.redPhotoCount) lines.push(`🟥 Red zone: ${c.redCleared ? 'เคลียร์หมดแล้ว' : '-'}${cnt(c.redPhotoCount)} · 🟧 Amber zone${cnt(c.amberPhotoCount)}`);
@@ -673,7 +689,7 @@ function groupMessage(data) {
   if (c.stockMinus) stock.push(`−฿${plain(c.stockMinus)}`);
   lines.push(`📦 ปรับสต็อก: ${stock.length ? stock.join(' / ') : 'ไม่มี'}${cnt(c.photoCount)}`);
   const nImg = (data.groupPhotos || []).length;
-  const order = [['หมดอายุ', c.expiryPhotoCount], ['ห้องเย็น', c.coldPhotoCount], ['FIFO', c.fifoPhotoCount],
+  const order = [['CCLB', c.cclbPhotoCount], ['หมดอายุ', c.expiryPhotoCount], ['ห้องเย็น', c.coldPhotoCount], ['FIFO', c.fifoPhotoCount],
     ['Red', c.redPhotoCount], ['Amber', c.amberPhotoCount], ['ป้ายราคา', c.pricePhotoCount],
     ['นับสต็อก', c.countPhotoCount], ['ปรับสต็อก', c.photoCount]].filter(x => x[1]).map(x => x[0]);
   if (nImg) lines.push(`📷 รูปหลักฐาน ${nImg} รูป ตามด้านล่าง (${order.join(' → ')})`);
@@ -775,6 +791,7 @@ function renderDone() {
       <div class="rows" style="text-align:left">
         <div class="row"><span>สถานะ</span><b>${esc(c.status)}</b></div>
         <div class="row"><span>วันหมดอายุ (หน้าร้าน)</span><b>${esc(c.expiryStatus)}${c.expiryPhotoCount ? ' · 📷' + c.expiryPhotoCount : ''}</b></div>
+        <div class="row"><span>CCLB Report</span><b>${c.cclbPrinted && c.cclbChecked ? 'ปริ้น + สุ่มตรวจแล้ว' : '-'}${c.cclbPhotoCount ? ' · 📷' + c.cclbPhotoCount : ''}</b></div>
         ${c.note ? `<div class="row"><span>หมายเหตุ</span><b>${esc(c.note)}</b></div>` : ''}
         <div class="row"><span>ห้องเย็น</span><b>${esc(c.coldStatus || '-')}${c.coldPhotoCount ? ' · 📷' + c.coldPhotoCount : ''}</b></div>
         ${c.coldNote ? `<div class="row"><span>ห้องเย็น: รายละเอียด</span><b>${esc(c.coldNote)}</b></div>` : ''}
@@ -806,6 +823,7 @@ function renderDone() {
   document.getElementById('edit').onclick = () => {
     state.form = Object.assign(emptyForm(), {
       expiryStatus: c.expiryStatus === ISSUE_LABEL ? 'issue' : 'ok',
+      cclbPrinted: !!c.cclbPrinted, cclbChecked: !!c.cclbChecked,
       coldStatus: !c.coldStatus ? '' : c.coldStatus === ISSUE_LABEL ? 'issue' : 'ok',
       coldNote: c.coldNote || '',
       fifoDone: !!c.fifoDone,
@@ -819,7 +837,7 @@ function renderDone() {
       stockMinus: c.stockMinus > 0 ? String(c.stockMinus) : '',
       note: c.note || '',
     });
-    state.existing = { expiry: c.expiryPhotoCount || 0, cold: c.coldPhotoCount || 0, fifo: c.fifoPhotoCount || 0,
+    state.existing = { cclb: c.cclbPhotoCount || 0, expiry: c.expiryPhotoCount || 0, cold: c.coldPhotoCount || 0, fifo: c.fifoPhotoCount || 0,
       red: c.redPhotoCount || 0, amber: c.amberPhotoCount || 0, price: c.pricePhotoCount || 0,
       count: c.countPhotoCount || 0, stock: c.photoCount || 0 };
     state.editing = true;
@@ -945,6 +963,7 @@ async function renderDetail() {
         ${c ? `
         <div class="rows">
           <div class="row"><span>วันหมดอายุ (หน้าร้าน)</span><b>${esc(c.expiryStatus)}</b></div>
+          <div class="row"><span>CCLB Report</span><b>${c.cclbPrinted && c.cclbChecked ? 'ปริ้น + สุ่มตรวจแล้ว' : '-'}</b></div>
           ${c.note ? `<div class="row"><span>หมายเหตุ</span><b>${esc(c.note)}</b></div>` : ''}
           <div class="row"><span>ห้องเย็น</span><b>${esc(c.coldStatus || '-')}</b></div>
           ${c.coldNote ? `<div class="row"><span>ห้องเย็น: รายละเอียด</span><b>${esc(c.coldNote)}</b></div>` : ''}
