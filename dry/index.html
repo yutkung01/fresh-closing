@@ -129,6 +129,17 @@
     align-items: center; justify-content: center; color: var(--green-dark); font-size: 26px; cursor: pointer; }
   .addph span { font-size: 12px; color: var(--muted); margin-top: 2px; text-align: center; padding: 0 4px; }
   .hint { font-size: 14px; background: #f3f4f6; border-radius: 10px; padding: 10px 12px; margin: -2px 0 10px; line-height: 1.55; }
+  .vid { display: flex; align-items: center; gap: 8px; border: 2px dashed var(--line); border-radius: 12px; padding: 12px; font-weight: 600; cursor: pointer; flex-wrap: wrap; }
+  .vid.ok { border-style: solid; border-color: var(--green); background: var(--green-soft); cursor: default; }
+  .vid.up { border-style: solid; color: var(--muted); }
+  .vid .chip { margin-left: auto; }
+  .crow { display: grid; grid-template-columns: 22px 1fr 58px 58px; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .crow.head { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .crow input { width: 100%; font: inherit; font-size: 15px; border: 1.5px solid var(--line); border-radius: 8px; padding: 8px 6px; min-width: 0; }
+  .crow .cdiff { grid-column: 2 / -1; font-size: 12px; margin-top: -4px; }
+  .crow .cdiff:empty { display: none; }
+  .sumtxt { white-space: pre-line; background: #f7f7f8; border-radius: 10px; padding: 10px 12px; margin-top: 8px; font-size: 14px; line-height: 1.55; }
+  .sumtxt.sm { font-size: 13px; padding: 6px 8px; }
   .pmod { display: grid; grid-template-columns: 104px 1fr; gap: 12px; align-items: center; border-top: 1px dashed var(--line); padding: 10px 0; }
   .pmod:first-of-type { border-top: 0; padding-top: 0; }
   .pmod-h { font-weight: 700; }
@@ -205,12 +216,13 @@ const emptyForm = () => ({
   backstockDone: false, backstockPhotos: [],
   priceMods: Array.from({ length: PRICE_MODS }, () => ({ result: '', photo: '' })),
   note: '',
+  extra: {}, xphotos: {}, xvideos: {},
 });
 const newLine = () => ({ reason: '', direction: '', amount: '', photos: [], keepFrom: '', keepCount: 0 });
 const state = {
   me: null, tab: 'close', editing: false, submitting: false, preparing: false,
   form: emptyForm(), dashDate: null, detail: null, notify: null,
-  existing: { backstock: 0, price: 0 },
+  existing: { backstock: 0, price: 0, x: {} }, uploading: 0,
 };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -298,17 +310,7 @@ function renderPending() {
 
 /* ---------- ฟอร์มปิดงาน ---------- */
 function formValid() {
-  const f = state.form;
-  if (state.submitting || state.preparing) return false;
-  if (!isCount(f.outShelf) || !isCount(f.outStock)) return false;
-  if (f.hasAdj === null) return false;
-  if (f.hasAdj) {
-    if (!f.lines.length) return false;
-    for (const l of f.lines) {
-      if (!l.reason || !l.direction || num(l.amount) <= 0) return false;
-      if (!l.photos.length && !l.keepFrom) return false;
-    }
-  }
+  if (state.submitting || state.preparing || state.uploading) return false;
   return missingFields().length === 0;
 }
 
@@ -318,23 +320,28 @@ const hasPricePhoto = i => !!state.form.priceMods[i].photo || (state.editing && 
 function missingFields() {
   const f = state.form;
   const m = [];
-  if (!isCount(f.outShelf)) m.push('Out Shelf');
-  if (!isCount(f.outStock)) m.push('Out Stock');
-  if (f.hasAdj === null) m.push('เลือกว่ามีการปรับสต็อกหรือไม่');
-  if (f.hasAdj) f.lines.forEach((l, i) => {
+  if (hasSec('@gap')) {
+    if (!isCount(f.outShelf)) m.push('Out Shelf');
+    if (!isCount(f.outStock)) m.push('Out Stock');
+  }
+  if (hasSec('@adjust') && f.hasAdj === null) m.push('เลือกว่ามีการปรับสต็อกหรือไม่');
+  if (hasSec('@adjust') && f.hasAdj && !f.lines.length) m.push('เพิ่มรายการปรับ');
+  if (hasSec('@adjust') && f.hasAdj) f.lines.forEach((l, i) => {
     const n = 'รายการปรับที่ ' + (i + 1) + ': ';
     if (!l.reason) m.push(n + 'สาเหตุ');
     if (!l.direction) m.push(n + 'ปรับเพิ่ม/ลด');
     if (num(l.amount) <= 0) m.push(n + 'มูลค่า');
     if (!l.photos.length && !l.keepFrom) m.push(n + 'รูปหลักฐาน');
   });
-  if (!f.backstockDone) m.push('ติ๊กจัดเรียง Back Stock');
-  if (!hasBackstock()) m.push('รูป Back Stock');
-  f.priceMods.forEach((x, i) => {
+  if (hasSec('@backstock')) {
+    if (!f.backstockDone) m.push('ติ๊กจัดเรียง Back Stock');
+    if (!hasBackstock()) m.push('รูป Back Stock');
+  }
+  if (hasSec('@price')) f.priceMods.forEach((x, i) => {
     if (!hasPricePhoto(i)) m.push(`รูปป้ายราคา Mod ${i + 1}`);
     if (!x.result) m.push(`ผลตรวจป้าย Mod ${i + 1}`);
   });
-  return m;
+  return m.concat(xMissing());
 }
 
 function refreshSubmit() {
@@ -342,7 +349,7 @@ function refreshSubmit() {
   if (b) b.disabled = !formValid();
   const box = document.getElementById('missing');
   if (box) {
-    const m = state.submitting || state.preparing ? [] : missingFields();
+    const m = state.submitting || state.preparing || state.uploading ? [] : missingFields();
     box.style.display = m.length ? 'block' : 'none';
     box.innerHTML = m.length ? 'ยังกรอกไม่ครบ: ' + m.map(esc).join(' · ') : '';
   }
@@ -391,8 +398,11 @@ function renderForm() {
       <div class="muted">ผู้ปิดงาน: ${esc(me.name)}${state.editing ? ' · <b style="color:var(--amber)">กำลังแก้ไข</b>' : ''}</div>
     </div>
 
+    ${formOf().map((sec, i) => {
+      const no = String(i + 1).padStart(2, '0');
+      if (sec.key === '@gap') return `
     <div class="card">
-      <div class="q"><span>01</span>Gap สินค้า (จำนวนรายการ)</div>
+      <div class="q"><span>${no}</span>${esc(sec.title || 'Gap สินค้า (จำนวนรายการ)')}</div>
       <div class="amt">
         <div class="field"><label>Out Shelf</label>
           <input id="outShelf" inputmode="numeric" placeholder="กรอกจำนวน" value="${esc(f.outShelf)}"></div>
@@ -402,8 +412,10 @@ function renderForm() {
       <div class="muted small" style="margin-top:6px">Out Shelf = มีของหลังบ้านแต่ยังไม่ได้เติม · Out Stock = สต็อกเป็น 0 · ไม่มีให้ใส่ 0</div>
     </div>
 
+`;
+      if (sec.key === '@adjust') return `
     <div class="card">
-      <div class="q"><span>02</span>การปรับสต็อก</div>
+      <div class="q"><span>${no}</span>${esc(sec.title || 'การปรับสต็อก')}</div>
       ${opt('hasAdj', false, 'ไม่มีการปรับสต็อก')}
       ${opt('hasAdj', true, 'มีการปรับสต็อก')}
       ${f.hasAdj ? `
@@ -412,8 +424,10 @@ function renderForm() {
         <div class="net muted"><span>ยอดปรับสุทธิ</span><b id="net"></b></div>` : ''}
     </div>
 
+`;
+      if (sec.key === '@backstock') return `
     <div class="card">
-      <div class="q"><span>03</span>Back Stock</div>
+      <div class="q"><span>${no}</span>Back Stock</div>
       <div class="hint">จัดเรียง Back Stock ให้เรียบร้อย แล้วถ่ายรูป</div>
       <button class="opt ${f.backstockDone ? 'sel' : ''}" id="bs">${f.backstockDone ? '☑️' : '⬜'} จัดเรียง Back Stock เรียบร้อยแล้ว</button>
       <div class="lbl">📷 รูป Back Stock <span class="muted">(อย่างน้อย 1 รูป สูงสุด ${MAX_PHOTOS})</span></div>
@@ -427,8 +441,10 @@ function renderForm() {
       </div>
     </div>
 
+`;
+      if (sec.key === '@price') return `
     <div class="card">
-      <div class="q"><span>04</span>สุ่มตรวจป้ายราคา วันละ ${PRICE_MODS} Mods</div>
+      <div class="q"><span>${no}</span>สุ่มตรวจป้ายราคา วันละ ${PRICE_MODS} Mods</div>
       <div class="hint">สุ่ม ${PRICE_MODS} Mods ถ่ายรูปป้ายราคา Mod ละ 1 รูป แล้วตอบผลตรวจ · ถ้าเจอป้ายผิดให้แก้ก่อนส่ง</div>
       ${f.priceMods.map((m, i) => {
         const old = state.editing && state.existing.price > i;
@@ -449,13 +465,17 @@ function renderForm() {
       }).join('')}
     </div>
 
+`;
+      return xCard(no, sec);
+    }).join('')}
+
     <div class="card">
       <div class="field" style="margin-top:0"><label>หมายเหตุ (ไม่บังคับ)</label>
         <textarea id="note" rows="2" maxlength="300" placeholder="เช่น รอสินค้าเข้าวันพรุ่งนี้">${esc(f.note)}</textarea></div>
     </div>
 
     <div id="missing" class="alert warn" style="margin-bottom:10px;display:none"></div>
-    <button class="btn" id="submit">${state.submitting ? 'กำลังอัปโหลดรูปและบันทึก...' : state.editing ? 'บันทึกการแก้ไข' : 'ยืนยันปิดงาน'}</button>
+    <button class="btn" id="submit">${state.submitting ? 'กำลังอัปโหลดรูปและบันทึก...' : state.uploading ? 'รออัปโหลดคลิปให้เสร็จ...' : state.editing ? 'บันทึกการแก้ไข' : 'ยืนยันปิดงาน'}</button>
     ${state.editing ? `<button class="btn ghost" id="cancel">ยกเลิกการแก้ไข</button>` : ''}
   `;
 
@@ -473,7 +493,9 @@ function renderForm() {
     f.lines[Number(b.dataset.line)][b.dataset.f] = b.dataset.v;
     renderForm();
   });
-  document.getElementById('bs').onclick = () => { f.backstockDone = !f.backstockDone; renderForm(); };
+  const bsBtn = document.getElementById('bs');
+  if (bsBtn) bsBtn.onclick = () => { f.backstockDone = !f.backstockDone; renderForm(); };
+  bindExtra();
   const bsPick = document.getElementById('bspick');
   if (bsPick) bsPick.onchange = async () => {
     const room = MAX_PHOTOS - f.backstockPhotos.length;
@@ -591,6 +613,7 @@ async function submit() {
       priceMods: f.priceMods.map(x => ({ result: x.result })),
       pricePhotoSlots: f.priceMods.map(x => x.photo || ''),
       note: f.note,
+      ...extraPayload(),
     });
     state.me.closing = data.closing;
     state.editing = false;
@@ -614,19 +637,24 @@ function groupMessage(data) {
   const lines = [
     `${data.edited ? '✏️ แก้ไขผลปิดงาน' : isIssue(c) ? '⚠️ ปิดงาน' : '✅ ปิดงาน'} ${c.department} แล้ว`,
     `👤 ${c.name} · ${data.edited ? c.updatedAt : c.submittedAt} น.`,
-    `🕳 Gap: Out Shelf ${c.outShelf} · Out Stock ${c.outStock} รายการ`,
   ];
-  if (c.adjustments.length) {
+  const pos = c.position || 'ambient';
+  if (pos === 'ambient' || pos === 'sc') lines.push(`🕳 Gap: Out Shelf ${c.outShelf} · Out Stock ${c.outStock} รายการ`);
+  if (pos !== 'ambient' && pos !== 'sc') { /* Back Room / PI ไม่มี Gap และปรับสต็อก */ }
+  else if (c.adjustments.length) {
     lines.push(`📦 ปรับสต็อก ${c.adjustments.length} รายการ`);
     c.adjustments.forEach(a => lines.push(`   • ${REASON_SHORT[a.reason]} ${a.direction === 'plus' ? '+' : '−'}฿${plain(a.amount)} 📷${a.photoCount}`));
   } else {
     lines.push('📦 ปรับสต็อก: ไม่มี');
   }
-  lines.push(`🗄 Back Stock: ${c.backstockDone ? 'จัดเรียงแล้ว' : '-'}${c.backstockPhotoCount ? ' 📷' + c.backstockPhotoCount : ''}`);
-  lines.push(`🏷 ป้ายราคา: ${priceMsg(c)}${c.pricePhotoCount ? ' 📷' + c.pricePhotoCount : ''}`);
+  if (pos === 'ambient') {
+    lines.push(`🗄 Back Stock: ${c.backstockDone ? 'จัดเรียงแล้ว' : '-'}${c.backstockPhotoCount ? ' 📷' + c.backstockPhotoCount : ''}`);
+    lines.push(`🏷 ป้ายราคา: ${priceMsg(c)}${c.pricePhotoCount ? ' 📷' + c.pricePhotoCount : ''}`);
+  }
+  if (c.summary) lines.push(...c.summary.split('\n'));
   if (c.note) lines.push(`📝 ${c.note}`);
   const nPh = (data.groupPhotos || []).length;
-  if (nPh) lines.push(`📷 รูปหลักฐาน ${nPh} รูป ตามด้านล่าง (ปรับสต็อก → Back Stock → ป้ายราคา Mod 1–3)`);
+  if (nPh) lines.push(`📷 รูปหลักฐาน ${nPh} รูป ตามด้านล่าง (เรียงตามหัวข้อ)`);
   lines.push('━━━━━━━━━━');
   if (!p.pending.length) {
     lines.push(`🎉 ปิดครบ ${p.doneCount}/${p.totalDepartments} แผนกแล้ว`);
@@ -714,15 +742,18 @@ function bindNotifyBox(rerender) {
 
 /* ---------- ปิดงานแล้ว ---------- */
 function closingRows(c) {
+  const pos = c.position || 'ambient';
+  const gapAdj = pos === 'ambient' || pos === 'sc';
   return `
-    <div class="row"><span>Out Shelf</span><b>${c.outShelf} รายการ</b></div>
-    <div class="row"><span>Out Stock</span><b>${c.outStock} รายการ</b></div>
-    ${c.adjustments.length ? c.adjustments.map((a, i) => `
+    ${gapAdj ? `<div class="row"><span>Out Shelf</span><b>${c.outShelf} รายการ</b></div>
+    <div class="row"><span>Out Stock</span><b>${c.outStock} รายการ</b></div>` : ''}
+    ${!gapAdj ? '' : c.adjustments.length ? c.adjustments.map((a, i) => `
       <div class="row"><span>ปรับ ${i + 1}: ${esc(REASON_SHORT[a.reason])}</span><b>${lineAmt(a)}${a.photoCount ? ' · 📷' + a.photoCount : ''}</b></div>`).join('') + `
       <div class="row"><span>ยอดปรับสุทธิ</span><b>${signed(c.adjNet)}</b></div>`
       : `<div class="row"><span>ปรับสต็อก</span><b>ไม่มีการปรับ</b></div>`}
-    <div class="row"><span>Back Stock</span><b>${c.backstockDone ? 'จัดเรียงแล้ว' : '-'}${c.backstockPhotoCount ? ' · 📷' + c.backstockPhotoCount : ''}</b></div>
-    <div class="row"><span>ป้ายราคา</span><b>${priceText(c)}${c.pricePhotoCount ? ' · 📷' + c.pricePhotoCount : ''}</b></div>
+    ${pos === 'ambient' ? `<div class="row"><span>Back Stock</span><b>${c.backstockDone ? 'จัดเรียงแล้ว' : '-'}${c.backstockPhotoCount ? ' · 📷' + c.backstockPhotoCount : ''}</b></div>
+    <div class="row"><span>ป้ายราคา</span><b>${priceText(c)}${c.pricePhotoCount ? ' · 📷' + c.pricePhotoCount : ''}</b></div>` : ''}
+    ${c.summary ? `<div class="sumtxt">${esc(c.summary)}</div>` : ''}
     ${c.note ? `<div class="row"><span>หมายเหตุ</span><b>${esc(c.note)}</b></div>` : ''}
     <div class="row"><span>ผู้ปิดงาน</span><b>${esc(c.name)}</b></div>
     <div class="row" style="border-bottom:0"><span>เวลา</span><b>${esc(c.submittedAt)} น.${c.editCount ? ` · แก้ไข ${c.editCount} ครั้ง (ล่าสุด ${esc(c.updatedAt)})` : ''}</b></div>`;
@@ -759,8 +790,9 @@ function renderDone() {
       backstockDone: !!c.backstockDone, backstockPhotos: [],
       priceMods: Array.from({ length: PRICE_MODS }, (_, i) => ({ result: (c.priceMods && c.priceMods[i] && c.priceMods[i].result) || '', photo: '' })),
       note: c.note || '',
+      extra: editExtra(c.extra), xphotos: {}, xvideos: {},
     };
-    state.existing = { backstock: c.backstockPhotoCount || 0, price: c.pricePhotoCount || 0 };
+    state.existing = { backstock: c.backstockPhotoCount || 0, price: c.pricePhotoCount || 0, x: Object.assign({}, c.extraCounts) };
     state.editing = true;
     renderForm();
   };
@@ -809,11 +841,12 @@ async function renderDashboard() {
               <div class="dot ${cls}"></div>
               <div class="grow">
                 <div class="name">${esc(x.department)}</div>
-                <div class="muted">${x.done
-                  ? `${esc(x.name)} · ${esc(x.submittedAt)} น. · OS ${x.outShelf} · OOS ${x.outStock}${x.adjustments.length ? ' · ปรับ ' + signed(x.adjNet) + ' 📷' + x.photoCount : ''}${x.priceIssueCount ? ' · 🏷ผิด ' + x.priceIssueCount + ' Mod ' + esc(x.priceFixed) : ''}`
-                  : 'ยังไม่ปิดงาน'}</div>
+                <div class="muted">${!x.done ? 'ยังไม่ปิดงาน'
+                  : (x.position === 'backroom' || x.position === 'pi')
+                  ? `${esc(x.name)} · ${esc(x.submittedAt)} น. · ${esc(firstLine(x.summary))}`
+                  : `${esc(x.name)} · ${esc(x.submittedAt)} น. · OS ${x.outShelf} · OOS ${x.outStock}${x.adjustments.length ? ' · ปรับ ' + signed(x.adjNet) + ' 📷' + x.photoCount : ''}${x.priceIssueCount ? ' · 🏷ผิด ' + x.priceIssueCount + ' Mod ' + esc(x.priceFixed) : ''}`}</div>
               </div>
-              <span class="tag ${x.done ? cls : 'wait'}">${!x.done ? 'รอ' : issue ? 'ป้ายค้าง' : 'เสร็จ'}</span>
+              <span class="tag ${x.done ? cls : 'wait'}">${!x.done ? 'รอ' : !issue ? 'เสร็จ' : /ป้าย/.test(x.status) ? 'ป้ายค้าง' : 'พบปัญหา'}</span>
               ${open ? '<span class="chev">›</span>' : ''}
             </div>`;
         }).join('')}
@@ -900,6 +933,11 @@ async function renderDetail() {
           <div class="q" style="margin-bottom:6px">📷 รูป ${esc(g.label)}</div>
           <div class="pgrid">${g.photos.map(u => `<div class="ph"><img src="${u}" alt="รูป ${esc(g.label)}" data-zoom></div>`).join('')}</div>
         </div>`).join('')}
+      ${(d.videos || []).length ? `
+        <div class="card">
+          <div class="q" style="margin-bottom:6px">🎥 คลิป</div>
+          ${d.videos.map(v => `<div class="row"><span>${esc(v.label)}</span><b><a href="${esc(v.url)}" target="_blank" rel="noopener">▶ เปิดดูคลิป</a></b></div>`).join('')}
+        </div>` : ''}
       ${(c && c.adjustments.length) || (d.photoGroups || []).length ? `<div class="muted small" style="margin:-6px 0 12px">แตะที่รูปเพื่อดูขนาดเต็ม</div>` : ''}
       ${d.history.length ? `
       <div class="card">
@@ -908,6 +946,7 @@ async function renderDetail() {
           ${d.history.map(h => `
             <div class="it ${h.action === 'edit' ? 'edit' : ''}">
               <b>${esc(h.time)} น. · ${h.action === 'edit' ? 'แก้ไข' : 'ปิดงาน'}</b> <span class="muted">โดย ${esc(h.name)}</span>
+              ${h.summary ? `<div class="muted sumtxt sm">${esc(h.summary)}</div>` : ''}
               <div class="muted">OS ${h.outShelf} · OOS ${h.outStock}${h.backstockDone ? ' · Back Stock จัดเรียงแล้ว' : ''} · ป้าย ${h.priceMods && h.priceMods.length ? priceText(h) : esc(h.priceStatus) + (h.priceIssueCount ? ' ' + h.priceIssueCount + ' ป้าย (' + esc(h.priceFixed) + ')' : '')}</div>
               <div class="muted">${h.adjustments.length
                 ? h.adjustments.map(a => `${esc(REASON_SHORT[a.reason] || a.reason)} ${lineAmt(a)} 📷${a.photoCount}`).join(' · ')
@@ -925,6 +964,343 @@ async function renderDetail() {
   }
 }
 
+/* ---------- หัวข้อตามตำแหน่ง (Claim / SC / Back Room / PI) ---------- */
+const DEFAULT_FORM = [{ key: '@gap' }, { key: '@adjust' }, { key: '@backstock' }, { key: '@price' }];
+const POS_SUB = {
+  ambient: 'Gap · ปรับสต็อก · Back Stock · ป้ายราคา · Claim',
+  sc: 'Stock Controller · Gap · Negative · CCLB · Bad',
+  backroom: 'Back Room · DC · BOL · Tote · RTV · IBT · อุปกรณ์',
+  pi: 'Price Integrity · Price Change · Test Scan · Icon',
+};
+const TRUCK_TAGS = [['short', 'ของไม่ครบ'], ['ret', 'สินค้าตีกลับ'], ['other', 'อื่น ๆ']];
+const formOf = () => (state.me && state.me.form) || DEFAULT_FORM;
+const hasSec = key => formOf().some(s => s.key === key);
+const xv = sk => (state.form.extra[sk] = state.form.extra[sk] || {});
+const xOld = k => (state.editing && state.existing.x && state.existing.x[k]) || 0;
+const xPhotoCount = k => (state.form.xphotos[k] || []).length || xOld(k);
+const xHasVideo = k => !!(state.form.xvideos[k] && state.form.xvideos[k].id) || xOld(k) > 0;
+
+function xPhotoBlock(pk, f) {
+  const list = state.form.xphotos[pk] || [];
+  const max = f.max || MAX_PHOTOS;
+  const old = xOld(pk);
+  const busy = state.preparing === pk;
+  return `
+    <div class="lbl">📷 ${esc(f.label)} <span class="muted">(${(f.min || 1) > 1 ? 'ครบ ' + f.min + ' รูป' : 'อย่างน้อย 1 รูป'} สูงสุด ${max})</span></div>
+    ${old && !list.length ? `<div class="muted small">ใช้รูปเดิม ${old} รูป · ถ้าเลือกรูปใหม่ จะแทนที่รูปเดิม</div>` : ''}
+    <div class="pgrid">
+      ${list.map((u, j) => `<div class="ph"><img src="${u}" alt=""><button class="rm" data-xr="${pk}:${j}" aria-label="ลบรูป">✕</button></div>`).join('')}
+      ${list.length < max ? `
+        <label class="addph">${busy ? '<div class="spinner sm"></div><span>กำลังเตรียมรูป</span>' : '＋<span>ถ่าย / เลือกรูป</span>'}
+          <input type="file" accept="image/*" multiple data-xp="${pk}" hidden ${state.preparing ? 'disabled' : ''}>
+        </label>` : ''}
+    </div>`;
+}
+
+function xVideoBlock(vk) {
+  const v = state.form.xvideos[vk];
+  const old = xOld(vk);
+  if (v && v.uploading) return `<div class="vid up"><div class="spinner sm"></div><span data-vprog="${vk}">กำลังอัปโหลดคลิป ${v.pct || 0}%</span></div>`;
+  if (v && v.id) return `<div class="vid ok">🎥 แนบคลิปแล้ว <span class="muted">${esc(v.name || '')}</span><button class="chip" data-xvrm="${vk}">ถ่ายใหม่</button></div>`;
+  return `<label class="vid">${old ? '🎥 มีคลิปเดิมแล้ว · แตะเพื่อถ่ายใหม่' : '🎥 ถ่ายคลิป (ไม่เกิน 30 วินาที)'}
+    <input type="file" accept="video/*" capture="environment" data-xv="${vk}" hidden ${state.uploading ? 'disabled' : ''}></label>`;
+}
+
+function xField(sk, f) {
+  const v = xv(sk);
+  const pk = sk + '.' + f.key;
+  switch (f.type) {
+    case 'check':
+      return `<button class="opt ${v[f.key] ? 'sel' : ''}" data-xc="${pk}">${v[f.key] ? '☑️' : '⬜'} ${esc(f.label)}</button>`;
+    case 'choice': {
+      const cur = v[f.key] || {};
+      return `<div class="lbl">${esc(f.label)}</div>
+        <div class="chips">${f.options.map(o => `<button class="chip ${cur.value === o[0] ? 'sel ' + (o[2] || '') : ''}" data-xo="${pk}:${o[0]}">${esc(o[1])}</button>`).join('')}</div>
+        ${f.noteWhen && cur.value === f.noteWhen ? `<div class="field"><label>${esc(f.noteLabel || 'รายละเอียด')}</label>
+          <textarea rows="2" maxlength="200" data-xn="${pk}" placeholder="${esc(f.notePh || '')}">${esc(cur.note || '')}</textarea></div>` : ''}`;
+    }
+    case 'int': case 'num':
+      return `<div class="field"><label>${esc(f.label)}</label>
+        <input inputmode="${f.type === 'int' ? 'numeric' : 'decimal'}" placeholder="กรอกจำนวน" data-xi="${pk}" data-kind="${f.type}" value="${esc(v[f.key] ?? '')}"></div>`;
+    case 'text':
+      return `<div class="field"><label>${esc(f.label)}</label><input maxlength="200" data-xt="${pk}" value="${esc(v[f.key] || '')}"></div>`;
+    case 'photos':
+      return xPhotoBlock(pk, f);
+    case 'trucks': {
+      const list = (v[f.key] = v[f.key] || []);
+      const tk = (i, k, val, label, cls = '') => `<button class="chip ${list[i][k] === val ? 'sel ' + cls : ''}" data-tk="${i}:${k}:${val}">${label}</button>`;
+      const num = (i, k, label) => `<div class="field"><label>${label}</label><input inputmode="numeric" placeholder="จำนวน" data-tkin="${i}:${k}" value="${esc(list[i][k] ?? '')}"></div>`;
+      return `
+        ${list.map((t, i) => `
+          <div class="adj">
+            <div class="adj-h"><b>คันที่ ${i + 1}</b><button class="x" data-tkdel="${i}" aria-label="ลบคันนี้">✕</button></div>
+            <div class="chips">${tk(i, 'type', 'ambient', '📦 DC Ambient')}${tk(i, 'type', 'fresh', '🥬 DC สินค้าสด')}</div>
+            ${t.type === 'ambient' ? `<div class="amt">${num(i, 'pallet', 'จำนวนพาเลท')}</div>` : ''}
+            ${t.type === 'fresh' ? `<div class="amt">${num(i, 'basket', 'ตะกร้า')}${num(i, 'rollcage', 'Roll Cage')}</div>` : ''}
+            <div class="lbl">ปัญหาของคันนี้</div>
+            <div class="chips">${tk(i, 'problem', 'none', '✅ ไม่มีปัญหา')}${tk(i, 'problem', 'issue', '⚠️ มีปัญหา', 'warn')}</div>
+            ${t.problem === 'issue' ? `
+              <div class="chips">${TRUCK_TAGS.map(g => `<button class="chip ${(t.tags || []).includes(g[0]) ? 'sel warn' : ''}" data-tktag="${i}:${g[0]}">${g[1]}</button>`).join('')}</div>
+              <div class="field"><label>รายละเอียด</label><textarea rows="2" maxlength="200" data-tknote="${i}" placeholder="เช่น ขาด 2 กล่อง / ตีกลับ 1 พาเลท">${esc(t.note || '')}</textarea></div>` : ''}
+          </div>`).join('')}
+        ${list.length < 20 ? `<button class="btn ghost" data-tkadd="1" style="margin-top:4px">＋ เพิ่มรถ DC</button>` : ''}
+        ${!list.length ? `<button class="opt ${v.noTruck ? 'sel' : ''}" data-tknone="1">${v.noTruck ? '☑️' : '⬜'} วันนี้ไม่มีรถ DC เข้า</button>` : ''}`;
+    }
+    case 'equip': {
+      const list = (v[f.key] = v[f.key] || f.items.map(() => ({})));
+      return f.items.map((name, i) => {
+        const x = list[i] || (list[i] = {});
+        const vk = pk + '.' + i;
+        return `
+          <div class="adj">
+            <div class="adj-h"><b>${esc(name)}</b></div>
+            ${xVideoBlock(vk)}
+            <div class="chips" style="margin-top:8px">
+              <button class="chip ${x.status === 'ok' ? 'sel' : ''}" data-eq="${pk}:${i}:ok">✅ ปกติ</button>
+              <button class="chip ${x.status === 'broken' ? 'sel warn' : ''}" data-eq="${pk}:${i}:broken">⚠️ เสีย</button>
+            </div>
+            ${x.status === 'broken' ? `<div class="field"><label>อาการเสีย</label><textarea rows="2" maxlength="200" data-eqnote="${pk}:${i}">${esc(x.note || '')}</textarea></div>` : ''}
+          </div>`;
+      }).join('');
+    }
+    case 'countrows': {
+      const list = (v[f.key] = v[f.key] || Array.from({ length: f.rows }, () => ({ name: '', sys: '', act: '' })));
+      return `<div class="crow head"><span>#</span><span>สินค้า</span><span>ระบบ</span><span>นับ</span></div>` +
+        list.map((r, i) => `
+          <div class="crow">
+            <span>${i + 1}</span>
+            <input maxlength="60" placeholder="ชื่อสินค้า" data-cr="${pk}:${i}:name" value="${esc(r.name)}">
+            <input inputmode="numeric" placeholder="0" data-cr="${pk}:${i}:sys" value="${esc(r.sys)}">
+            <input inputmode="numeric" placeholder="0" data-cr="${pk}:${i}:act" value="${esc(r.act)}">
+            <small class="cdiff" data-crd="${pk}:${i}">${crDiff(r)}</small>
+          </div>`).join('');
+    }
+  }
+  return '';
+}
+
+function crDiff(r) {
+  if (!isCount(r.sys) || !isCount(r.act)) return '';
+  const d = num(r.act) - num(r.sys);
+  return d === 0 ? '<span class="pos">ตรง</span>' : `<span class="neg">${d < 0 ? 'ขาด ' + (-d) : 'เกิน ' + d}</span>`;
+}
+
+function xCard(no, s) {
+  return `
+    <div class="card">
+      <div class="q"><span>${no}</span>${esc(s.title)}</div>
+      ${s.hint ? `<div class="hint">${s.hint}</div>` : ''}
+      ${s.fields.map(f => xField(s.key, f)).join('')}
+    </div>`;
+}
+
+/** รายการที่ยังขาดของหัวข้อตามตำแหน่ง (ตรงกับที่ระบบหลังบ้านตรวจ) */
+function xMissing() {
+  const m = [];
+  formOf().forEach(s => {
+    if (s.key.startsWith('@')) return;
+    const v = xv(s.key);
+    const t = s.title.replace(/\s*\(.*\)$/, '');
+    s.fields.forEach(f => {
+      const pk = s.key + '.' + f.key;
+      const val = v[f.key];
+      switch (f.type) {
+        case 'check': if (!val) m.push(`${t}: ติ๊ก "${f.label}"`); break;
+        case 'choice':
+          if (!val || !val.value) m.push(`${t}: ${f.label}`);
+          else if (f.noteWhen && val.value === f.noteWhen && !String(val.note || '').trim()) m.push(`${t}: ${f.noteLabel || 'รายละเอียด'}`);
+          break;
+        case 'int':
+          if (!isCount(val)) m.push(`${t}: ${f.label}`);
+          else if (f.min != null && num(val) < f.min) m.push(`${t}: ${f.minMsg || f.label}`);
+          else if (f.mustZero && num(val) !== 0) m.push(`${t}: ${f.label} ต้องเป็น 0`);
+          break;
+        case 'num': if (String(val ?? '').trim() === '' || isNaN(num(val))) m.push(`${t}: ${f.label}`); break;
+        case 'photos': if (xPhotoCount(pk) < (f.min || 1)) m.push(`${t}: ${f.label}`); break;
+        case 'trucks': {
+          const list = val || [];
+          if (!list.length && !v.noTruck) m.push(`${t}: เพิ่มรถ หรือติ๊ก "ไม่มีรถเข้า"`);
+          list.forEach((x, i) => {
+            const n = `คันที่ ${i + 1}: `;
+            if (!x.type) m.push(n + 'ประเภท DC');
+            if (x.type === 'ambient' && !isCount(x.pallet)) m.push(n + 'จำนวนพาเลท');
+            if (x.type === 'fresh' && (!isCount(x.basket) || !isCount(x.rollcage))) m.push(n + 'ตะกร้า / Roll Cage');
+            if (!x.problem) m.push(n + 'มีปัญหาไหม');
+            if (x.problem === 'issue' && (!(x.tags || []).length || !String(x.note || '').trim())) m.push(n + 'รายละเอียดปัญหา');
+          });
+          break;
+        }
+        case 'equip':
+          f.items.forEach((name, i) => {
+            const x = (val || [])[i] || {};
+            if (!xHasVideo(pk + '.' + i)) m.push(`คลิป ${name}`);
+            if (!x.status) m.push(`สถานะ ${name}`);
+            if (x.status === 'broken' && !String(x.note || '').trim()) m.push(`อาการเสีย ${name}`);
+          });
+          break;
+        case 'countrows':
+          (val || []).forEach((r, i) => {
+            if (!String(r.name || '').trim() || !isCount(r.sys) || !isCount(r.act)) m.push(`${t}: รายการที่ ${i + 1}`);
+          });
+          break;
+      }
+    });
+    s.fields.forEach(f => {
+      if (f.eqRef && isCount(v[f.key]) && isCount(v[f.eqRef]) && num(v[f.key]) !== num(v[f.eqRef])) m.push(`${t}: ${f.eqMsg}`);
+      if (f.maxRef === '@outShelf' && isCount(v[f.key]) && isCount(state.form.outShelf) && num(v[f.key]) > num(state.form.outShelf)) m.push(`${t}: ต้องไม่เกิน Out Shelf`);
+    });
+  });
+  return m;
+}
+
+function bindExtra() {
+  const f = state.form;
+  const at = pk => { const [sk, k] = pk.split('.'); return [xv(sk), k]; };
+  view.querySelectorAll('[data-xc]').forEach(b => b.onclick = () => { const [v, k] = at(b.dataset.xc); v[k] = !v[k]; renderForm(); });
+  view.querySelectorAll('[data-xo]').forEach(b => b.onclick = () => {
+    const [pk, val] = b.dataset.xo.split(':');
+    const [v, k] = at(pk);
+    v[k] = Object.assign({}, v[k], { value: val });
+    renderForm();
+  });
+  view.querySelectorAll('[data-xn]').forEach(el => el.oninput = () => { const [v, k] = at(el.dataset.xn); v[k] = Object.assign({}, v[k], { note: el.value }); refreshSubmit(); });
+  view.querySelectorAll('[data-xi]').forEach(el => el.oninput = () => {
+    el.value = el.value.replace(el.dataset.kind === 'int' ? /[^\d]/g : /[^\d.,]/g, '');
+    const [v, k] = at(el.dataset.xi); v[k] = el.value; refreshSubmit();
+  });
+  view.querySelectorAll('[data-xt]').forEach(el => el.oninput = () => { const [v, k] = at(el.dataset.xt); v[k] = el.value; refreshSubmit(); });
+  view.querySelectorAll('[data-xp]').forEach(inp => inp.onchange = async () => {
+    const pk = inp.dataset.xp;
+    const sec = formOf().find(s => s.key === pk.split('.')[0]);
+    const fd = sec.fields.find(x => x.key === pk.split('.')[1]);
+    const max = fd.max || MAX_PHOTOS;
+    const list = (f.xphotos[pk] = f.xphotos[pk] || []);
+    const room = max - list.length;
+    const files = [...inp.files].slice(0, room);
+    if (inp.files.length > room) alert(`แนบได้สูงสุด ${max} รูป`);
+    if (!files.length) return;
+    state.preparing = pk; renderForm();
+    try { for (const file of files) list.push(await compressImage(file)); }
+    catch (e) { alert(e.message); }
+    finally { state.preparing = false; renderForm(); }
+  });
+  view.querySelectorAll('[data-xr]').forEach(b => b.onclick = () => {
+    const [pk, j] = b.dataset.xr.split(':');
+    f.xphotos[pk].splice(Number(j), 1); renderForm();
+  });
+  // รถ DC
+  const trucks = () => xv('dc').trucks = xv('dc').trucks || [];
+  view.querySelectorAll('[data-tkadd]').forEach(b => b.onclick = () => { trucks().push({}); xv('dc').noTruck = false; renderForm(); });
+  view.querySelectorAll('[data-tknone]').forEach(b => b.onclick = () => { xv('dc').noTruck = !xv('dc').noTruck; renderForm(); });
+  view.querySelectorAll('[data-tkdel]').forEach(b => b.onclick = () => { trucks().splice(Number(b.dataset.tkdel), 1); renderForm(); });
+  view.querySelectorAll('[data-tk]').forEach(b => b.onclick = () => { const [i, k, val] = b.dataset.tk.split(':'); trucks()[i][k] = val; renderForm(); });
+  view.querySelectorAll('[data-tktag]').forEach(b => b.onclick = () => {
+    const [i, g] = b.dataset.tktag.split(':');
+    const t = trucks()[i]; t.tags = t.tags || [];
+    t.tags = t.tags.includes(g) ? t.tags.filter(x => x !== g) : t.tags.concat(g);
+    renderForm();
+  });
+  view.querySelectorAll('[data-tkin]').forEach(el => el.oninput = () => {
+    el.value = el.value.replace(/[^\d]/g, '');
+    const [i, k] = el.dataset.tkin.split(':'); trucks()[i][k] = el.value; refreshSubmit();
+  });
+  view.querySelectorAll('[data-tknote]').forEach(el => el.oninput = () => { trucks()[el.dataset.tknote].note = el.value; refreshSubmit(); });
+  // อุปกรณ์
+  view.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => {
+    const [pk, i, st] = b.dataset.eq.split(':');
+    const [v, k] = at(pk); v[k][i] = Object.assign({}, v[k][i], { status: st }); renderForm();
+  });
+  view.querySelectorAll('[data-eqnote]').forEach(el => el.oninput = () => {
+    const [pk, i] = el.dataset.eqnote.split(':');
+    const [v, k] = at(pk); v[k][i].note = el.value; refreshSubmit();
+  });
+  view.querySelectorAll('[data-xv]').forEach(inp => inp.onchange = () => { const file = inp.files[0]; inp.value = ''; if (file) uploadVideo(inp.dataset.xv, file); });
+  view.querySelectorAll('[data-xvrm]').forEach(b => b.onclick = () => { delete f.xvideos[b.dataset.xvrm]; state.existing.x && (state.existing.x[b.dataset.xvrm] = 0); renderForm(); });
+  // นับสต็อกหลายรายการ
+  view.querySelectorAll('[data-cr]').forEach(el => el.oninput = () => {
+    const [pk, i, k] = el.dataset.cr.split(':');
+    if (k !== 'name') el.value = el.value.replace(/[^\d]/g, '');
+    const [v, key] = at(pk); v[key][i][k] = el.value;
+    const d = view.querySelector(`[data-crd="${pk}:${i}"]`);
+    if (d) d.innerHTML = crDiff(v[key][i]);
+    refreshSubmit();
+  });
+}
+
+/* ---------- อัปโหลดคลิป: แบ่งเป็นท่อนละ 4 MB ส่งต่อเข้า Google Drive ---------- */
+const MAX_VIDEO_SEC = 31;
+function videoDuration(file) {
+  return new Promise(resolve => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const done = d => { URL.revokeObjectURL(url); resolve(d); };
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => done(v.duration);
+    v.onerror = () => done(NaN);
+    setTimeout(() => done(NaN), 4000);
+    v.src = url;
+  });
+}
+function b64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+async function uploadVideo(vk, file) {
+  const f = state.form;
+  if (!/^video\//.test(file.type || 'video/mp4')) return alert('กรุณาเลือกไฟล์คลิปวิดีโอ');
+  const dur = await videoDuration(file);
+  if (dur > MAX_VIDEO_SEC) return alert(`คลิปยาว ${Math.round(dur)} วินาที กรุณาถ่ายใหม่ให้ไม่เกิน 30 วินาที`);
+  if (file.size > 120 * 1024 * 1024) return alert('คลิปใหญ่เกินไป กรุณาถ่ายให้สั้นลง');
+  f.xvideos[vk] = { uploading: true, pct: 0, name: file.name };
+  state.uploading = (state.uploading || 0) + 1;
+  renderForm();
+  try {
+    const st = await api('videoStart', { size: file.size, mime: file.type || 'video/mp4', label: vk });
+    let offset = 0, id = '';
+    while (offset < file.size) {
+      const part = file.slice(offset, offset + st.chunk);
+      const r = await api('videoChunk', { token: st.token, offset, data: b64(await part.arrayBuffer()) });
+      offset += part.size;
+      f.xvideos[vk].pct = Math.round(offset / file.size * 100);
+      const el = view.querySelector(`[data-vprog="${vk}"]`);
+      if (el) el.textContent = `กำลังอัปโหลดคลิป ${f.xvideos[vk].pct}%`;
+      if (r.done) { id = r.id; break; }
+    }
+    if (!id) throw new Error('อัปโหลดคลิปไม่ครบ กรุณาลองใหม่');
+    f.xvideos[vk] = { id, name: file.name };
+  } catch (e) {
+    delete f.xvideos[vk];
+    alert('อัปโหลดคลิปไม่สำเร็จ: ' + e.message);
+  } finally {
+    state.uploading--;
+    renderForm();
+  }
+}
+
+/** ข้อมูลหัวข้อตามตำแหน่งสำหรับส่งบันทึก */
+function extraPayload() {
+  const f = state.form;
+  const extraPhotos = {};
+  Object.keys(f.xphotos).forEach(k => { if (f.xphotos[k].length) extraPhotos[k] = f.xphotos[k]; });
+  const extraVideos = {};
+  Object.keys(f.xvideos).forEach(k => { if (f.xvideos[k].id) extraVideos[k] = f.xvideos[k].id; });
+  return { extra: f.extra, extraPhotos, extraVideos };
+}
+
+const firstLine = t => String(t || '').split('\n')[0].replace(/^\S+\s/, '');
+/** ค่าที่เคยบันทึก → ค่าในฟอร์ม (ตัวเลขเป็นข้อความ) */
+function editExtra(x) {
+  const out = JSON.parse(JSON.stringify(x || {}));
+  const str = o => {
+    if (Array.isArray(o)) return o.map(str);
+    if (o && typeof o === 'object') { const r = {}; Object.keys(o).forEach(k => r[k] = str(o[k])); return r; }
+    return typeof o === 'number' ? String(o) : o;
+  };
+  return str(out);
+}
+
 /* ---------- เริ่มต้น ---------- */
 (async function init() {
   loading('กำลังเชื่อมต่อ LINE...');
@@ -939,7 +1315,7 @@ async function renderDetail() {
     if (state.me.registered && state.me.role === 'supervisor') tabs.classList.add('show');
     if (state.me.registered) {
       document.getElementById('hdr-sub').textContent =
-        state.me.role === 'manager' ? 'ภาพรวมสำหรับผู้จัดการ' : 'Gap · ปรับสต็อก · Back Stock · ป้ายราคา';
+        state.me.role === 'manager' ? 'ภาพรวมสำหรับผู้จัดการ' : (POS_SUB[state.me.position] || POS_SUB.ambient);
     }
     render();
   } catch (e) {
