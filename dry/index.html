@@ -177,6 +177,7 @@
   .adj-h { display: flex; justify-content: space-between; align-items: center; }
   .adj .x { border: 0; background: none; color: var(--muted); font-size: 18px; padding: 4px 8px; }
   .spinner.sm { margin: 0; width: 24px; height: 24px; }
+.busy{opacity:.55;pointer-events:none}
 </style>
 </head>
 <body>
@@ -1214,7 +1215,26 @@ function bindExtra() {
     const [pk, i] = el.dataset.eqnote.split(':');
     const [v, k] = at(pk); v[k][i].note = el.value; refreshSubmit();
   });
-  view.querySelectorAll('[data-xv]').forEach(inp => inp.onchange = () => { const file = inp.files[0]; inp.value = ''; if (file) uploadVideo(inp.dataset.xv, file); });
+  view.querySelectorAll('[data-xv]').forEach(inp => inp.onchange = async () => {
+    const vk = inp.dataset.xv, file = inp.files[0];
+    if (!file) return;
+    // iPhone: ไฟล์จากกล้องอ่านได้แค่ช่วงสั้นๆ ถ้าล้างช่อง/วาดฟอร์มใหม่ก่อนอ่าน จะขึ้น "file could not be read"
+    // → คัดลอกคลิปเข้าหน่วยความจำทันที แล้วค่อยอัปโหลดจากสำเนา
+    if (file.size > MAX_VIDEO_BYTES) { inp.value = ''; return alert('คลิปใหญ่เกินไป กรุณาถ่ายให้สั้นลง'); }
+    const lbl = inp.closest('label') || inp.parentElement;
+    if (lbl) lbl.classList.add('busy');
+    let copy;
+    try {
+      copy = new File([await file.arrayBuffer()], file.name || 'clip.mp4', { type: file.type || 'video/mp4' });
+    } catch (e) {
+      alert('อ่านไฟล์คลิปไม่ได้ กรุณากด "ถ่ายคลิป" ใหม่อีกครั้ง');
+      return;
+    } finally {
+      inp.value = '';
+      if (lbl) lbl.classList.remove('busy');
+    }
+    uploadVideo(vk, copy);
+  });
   view.querySelectorAll('[data-xvrm]').forEach(b => b.onclick = () => { delete f.xvideos[b.dataset.xvrm]; state.existing.x && (state.existing.x[b.dataset.xvrm] = 0); renderForm(); });
   // นับสต็อกหลายรายการ
   view.querySelectorAll('[data-cr]').forEach(el => el.oninput = () => {
@@ -1229,6 +1249,7 @@ function bindExtra() {
 
 /* ---------- อัปโหลดคลิป: แบ่งเป็นท่อนละ 4 MB ส่งต่อเข้า Google Drive ---------- */
 const MAX_VIDEO_SEC = 31;
+const MAX_VIDEO_BYTES = 120 * 1024 * 1024;
 function videoDuration(file) {
   return new Promise(resolve => {
     const v = document.createElement('video');
@@ -1252,7 +1273,7 @@ async function uploadVideo(vk, file) {
   if (!/^video\//.test(file.type || 'video/mp4')) return alert('กรุณาเลือกไฟล์คลิปวิดีโอ');
   const dur = await videoDuration(file);
   if (dur > MAX_VIDEO_SEC) return alert(`คลิปยาว ${Math.round(dur)} วินาที กรุณาถ่ายใหม่ให้ไม่เกิน 30 วินาที`);
-  if (file.size > 120 * 1024 * 1024) return alert('คลิปใหญ่เกินไป กรุณาถ่ายให้สั้นลง');
+  if (file.size > MAX_VIDEO_BYTES) return alert('คลิปใหญ่เกินไป กรุณาถ่ายให้สั้นลง');
   f.xvideos[vk] = { uploading: true, pct: 0, name: file.name };
   state.uploading = (state.uploading || 0) + 1;
   renderForm();
